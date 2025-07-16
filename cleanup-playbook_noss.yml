@@ -1,0 +1,67 @@
+---
+- name: Cleanup Drone CI setup and reverse proxy
+  hosts: drone
+  become: true
+
+  vars:
+    remove_packages: true  # Set to false to keep Docker/Nginx installed
+
+  tasks:
+
+    - name: Stop and remove Drone containers
+      shell: |
+        docker ps -aq --filter name=drone | xargs -r docker rm -f
+      args:
+        executable: /bin/bash
+
+    - name: Remove Drone volumes
+      shell: |
+        docker volume ls -q --filter name=drone | xargs -r docker volume rm
+      args:
+        executable: /bin/bash
+
+    - name: Remove Drone project directory
+      file:
+        path: /home/ubuntu/drone
+        state: absent
+
+    - name: Remove Drone Nginx config
+      file:
+        path: /etc/nginx/sites-available/drone
+        state: absent
+
+    - name: Remove Drone Nginx site symlink
+      file:
+        path: /etc/nginx/sites-enabled/drone
+        state: absent
+
+    - name: Restore default Nginx site
+      copy:
+        src: /usr/share/nginx/html/index.html
+        dest: /var/www/html/index.html
+        remote_src: yes
+      ignore_errors: yes
+
+    - name: Reload Nginx
+      service:
+        name: nginx
+        state: reloaded
+      when: "'nginx' in ansible_facts.packages"
+
+    - name: Uninstall Docker and Nginx (optional)
+      apt:
+        name:
+          - nginx
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: absent
+        purge: true
+        autoremove: true
+      when: remove_packages
+
+    - name: Clean APT cache
+      apt:
+        autoclean: yes
+        autoremove: yes
