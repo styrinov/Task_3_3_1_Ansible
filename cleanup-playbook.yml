@@ -1,0 +1,89 @@
+---
+- name: Cleanup Drone CI, Nginx, Docker, and Certbot
+  hosts: all
+  become: true
+
+  vars:
+    domain_name: ansible.styrinov.com.ua
+    docker_users:
+      - ubuntu
+    remove_packages: true
+
+  tasks:
+
+    - name: Stop and remove all Drone-related containers
+      shell: |
+        docker ps -aq --filter name=drone | xargs -r docker rm -f
+      args:
+        executable: /bin/bash
+      ignore_errors: true
+
+    - name: Remove Drone volumes
+      shell: |
+        docker volume ls -q | grep drone | xargs -r docker volume rm
+      args:
+        executable: /bin/bash
+      ignore_errors: true
+
+    - name: Remove Drone directory
+      file:
+        path: /home/ubuntu/drone
+        state: absent
+
+    - name: Remove Nginx site config
+      file:
+        path: /etc/nginx/sites-available/drone
+        state: absent
+
+    - name: Remove Nginx site symlink
+      file:
+        path: /etc/nginx/sites-enabled/drone
+        state: absent
+
+    - name: Remove Certbot certificate directory
+      file:
+        path: "/etc/letsencrypt/live/{{ domain_name }}"
+        state: absent
+
+    - name: Remove Certbot archive directory
+      file:
+        path: "/etc/letsencrypt/archive/{{ domain_name }}"
+        state: absent
+
+    - name: Remove Certbot renewal config
+      file:
+        path: "/etc/letsencrypt/renewal/{{ domain_name }}.conf"
+        state: absent
+
+    - name: Stop and disable certbot.timer
+      systemd:
+        name: certbot.timer
+        enabled: false
+        state: stopped
+      ignore_errors: true
+
+    - name: Reload Nginx
+      service:
+        name: nginx
+        state: reloaded
+      ignore_errors: true
+
+    - name: Uninstall Docker, Nginx, Certbot (optional)
+      apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+          - nginx
+          - certbot
+          - python3-certbot-nginx
+        state: absent
+        purge: true
+        autoremove: true
+      when: remove_packages
+
+    - name: Clean up APT cache
+      apt:
+        autoclean: yes
+        autoremove: yes

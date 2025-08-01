@@ -1,0 +1,129 @@
+---
+- name: Install Nginx and setup Drone CI with HTTPS
+  hosts: all
+  become: true
+
+  vars:
+    docker_users:
+      - ubuntu
+    domain_name: ansible.styrinov.com.ua
+    certbot_email: liebhaben1981@gmail.com
+
+  tasks:
+
+    - name: Install required base packages
+      apt:
+        name:
+          - nginx
+          - curl
+          - apt-transport-https
+          - ca-certificates
+          - gnupg
+          - lsb-release
+        state: present
+        update_cache: yes
+
+    - name: Add Docker GPG key
+      apt_key:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        state: present
+
+    - name: Add Docker APT repository
+      apt_repository:
+        repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+        state: present
+        filename: docker
+
+    - name: Install Docker and Docker Compose plugin
+      apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+        update_cache: yes
+
+    - name: Add users to docker group
+      user:
+        name: "{{ item }}"
+        groups: docker
+        append: yes
+      loop: "{{ docker_users }}"
+
+    - name: Create Drone directory
+      file:
+        path: /home/ubuntu/drone
+        state: directory
+        owner: ubuntu
+        group: ubuntu
+        mode: '0755'
+
+    - name: Copy docker-compose.yml
+      copy:
+        src: files/docker-compose.yml
+        dest: /home/ubuntu/drone/docker-compose.yml
+        owner: ubuntu
+        group: ubuntu
+        mode: '0644'
+
+    - name: Start Drone using docker-compose as root (to avoid permission issues)
+      shell: |
+        cd /home/ubuntu/drone
+        docker compose up -d
+      args:
+        executable: /bin/bash
+
+    - name: Install Certbot and Nginx plugin
+      apt:
+        name:
+          - certbot
+          - python3-certbot-nginx
+        state: present
+
+    - name: Ensure default Nginx site is removed
+      file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    - name: Copy temporary HTTP-only Nginx config
+      template:
+        src: templates/drone-nginx-http.conf.j2
+        dest: /etc/nginx/sites-available/drone
+        mode: '0644'
+
+    - name: Enable Drone Nginx site
+      file:
+        src: /etc/nginx/sites-available/drone
+        dest: /etc/nginx/sites-enabled/drone
+        state: link
+        force: yes
+
+    - name: Reload Nginx
+      service:
+        name: nginx
+        state: reloaded
+
+    - name: Obtain Let’s Encrypt certificate via Certbot
+      shell: >
+        certbot --nginx --non-interactive --agree-tos
+        -m {{ certbot_email }} -d {{ domain_name }}
+      args:
+        creates: "/etc/letsencrypt/live/{{ domain_name }}/fullchain.pem"
+
+    - name: Replace Nginx config with HTTPS-enabled version
+      template:
+        src: templates/drone-nginx-ssl.conf.j2
+        dest: /etc/nginx/sites-available/drone
+        mode: '0644'
+
+    - name: Reload Nginx with HTTPS
+      service:
+        name: nginx
+        state: reloaded
+
+    - name: Ensure certbot auto-renewal is enabled
+      systemd:
+        name: certbot.timer
+        enabled: true
+        state: started
